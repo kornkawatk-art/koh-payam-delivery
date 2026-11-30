@@ -12,8 +12,9 @@
 //
 // Per-key R2 failure: logged, the queue row is left in place, the rest continue.
 // Response: { ok: true, processed, failed }.
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
 import { deleteR2Object } from '../_shared/r2.ts'
+import { safeEqual } from '../_shared/safeEqual.ts'
 
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
@@ -25,8 +26,7 @@ Deno.serve(async (req) => {
     return new Response('method not allowed', { status: 405, headers: JSON_HEADERS })
   }
 
-  const secret = Deno.env.get('CLEANUP_SECRET')
-  if (!secret || req.headers.get('x-cleanup-secret') !== secret) {
+  if (!(await safeEqual(req.headers.get('x-cleanup-secret'), Deno.env.get('CLEANUP_SECRET')))) {
     return new Response(JSON.stringify({ error: 'unauthorized' }), {
       status: 401,
       headers: JSON_HEADERS,

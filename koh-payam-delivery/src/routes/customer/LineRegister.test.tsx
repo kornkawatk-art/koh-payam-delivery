@@ -93,7 +93,7 @@ test('a pending response (cross-account overwrite) shows the pending message, no
   await userEvent.type(phoneInput, '0812345678')
   await userEvent.click(screen.getByRole('button', { name: 'ลงทะเบียน' }))
 
-  expect(await screen.findByText(/คำขอกำลังรอตรวจสอบ/)).toBeInTheDocument()
+  expect(await screen.findByText(/ทีมงานจะตรวจสอบและอนุมัติก่อน/)).toBeInTheDocument()
   expect(screen.queryByText(/ลงทะเบียนสำเร็จ/)).not.toBeInTheDocument()
   // the form should not still be showing either
   expect(screen.queryByLabelText('เบอร์โทรศัพท์')).not.toBeInTheDocument()

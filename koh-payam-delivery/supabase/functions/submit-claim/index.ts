@@ -16,9 +16,11 @@
 // link with no Supabase session. Auth here mirrors photo-upload-url's claim
 // branch — the order `link_token` plus the 48h claim window (order must be
 // `shipped`, `shipped_at` set, and now - shipped_at <= 48h), else 403.
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
 import { cors } from '../_shared/cors.ts'
 import { eggsPerUnit, maxBrokenEggs } from '../_shared/eggs.ts'
+import { headR2Object } from '../_shared/r2.ts'
+import { MAX_CLAIMS_PER_ORDER, MAX_ITEMS, photoProblem, sizeProblem } from './limits.ts'
 
 const JSON_HEADERS = { ...cors, 'Content-Type': 'application/json' }
 const CLAIM_WINDOW_MS = 48 * 60 * 60 * 1000
@@ -47,24 +49,16 @@ Deno.serve(async (req) => {
     }
 
     const rawItems = Array.isArray(p.items) ? p.items : []
-    if (!ITEMS_COUNT_OK[p.type](rawItems.length)) {
+    if (!ITEMS_COUNT_OK[p.type](rawItems.length) || rawItems.length > MAX_ITEMS) {
       return new Response(JSON.stringify({ error: 'invalid items' }), { status: 400, headers: cors })
     }
 
-    // Photo keys must belong to this order's claim folder. photo-upload-url
-    // hands out keys under `claim/<token>/…`; reject anything else outright.
+    // Checked against the order's upload grants once the order is known (below).
     let photoKeys: string[] = []
     if (Array.isArray(p.photoKeys) && p.photoKeys.length) {
-      const prefix = `claim/${p.token}/`
       photoKeys = p.photoKeys.filter((k: unknown): k is string => typeof k === 'string')
-      if (
-        photoKeys.length !== p.photoKeys.length ||
-        photoKeys.some((k) => !k.startsWith(prefix))
-      ) {
-        return new Response(JSON.stringify({ error: 'invalid photo key' }), {
-          status: 400,
-          headers: cors,
-        })
+      if (photoKeys.length !== p.photoKeys.length) {
+        return new Response(JSON.stringify({ error: 'invalid photo key' }), { status: 400, headers: cors })
       }
     }
 
@@ -92,6 +86,31 @@ Deno.serve(async (req) => {
         status: 403,
         headers: JSON_HEADERS,
       })
+    }
+
+    const { count: claimCount, error: countErr } = await admin
+      .from('claims')
+      .select('id', { count: 'exact', head: true })
+      .eq('order_id', o.id)
+    if (countErr) throw countErr
+    if ((claimCount ?? 0) >= MAX_CLAIMS_PER_ORDER) {
+      return new Response(JSON.stringify({ error: 'too many claims' }), { status: 429, headers: JSON_HEADERS })
+    }
+
+    // Photos: only keys photo-upload-url granted to THIS order, each really uploaded, an image, and
+    // not oversized (the presigned PUT itself cannot enforce size or type).
+    if (photoKeys.length) {
+      const { data: grants, error: grantErr } = await admin
+        .from('claim_upload_grants')
+        .select('r2_key')
+        .eq('order_id', o.id)
+        .in('r2_key', photoKeys)
+      if (grantErr) throw grantErr
+      const bad = photoProblem(photoKeys, new Set((grants ?? []).map((g: { r2_key: string }) => g.r2_key)))
+      if (bad) return new Response(JSON.stringify({ error: bad }), { status: 400, headers: JSON_HEADERS })
+      const objects = await Promise.all(photoKeys.map((k) => headR2Object(k)))
+      const wrong = objects.map(sizeProblem).find((x) => x)
+      if (wrong) return new Response(JSON.stringify({ error: wrong }), { status: 400, headers: JSON_HEADERS })
     }
 
     // Resolve each item's orderItemIndex to an order_items.id the same way the

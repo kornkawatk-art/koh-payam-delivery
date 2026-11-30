@@ -88,10 +88,15 @@ test('returns mapped rows in the order the query gives them, ordered created_at 
     { phone: '0812345678', displayName: 'Somchai', createdAt: '2026-09-10T00:00:00.000Z' },
     { phone: '0899999999', displayName: null, createdAt: '2026-09-01T00:00:00.000Z' },
   ])
-  const sel = calls.find((c) => c[0] === 'select' && c[1] === 'line_contacts' && c[3] === 'order')
+  const sel = calls.find((c) => c[0] === 'select' && c[1] === 'line_contacts')
   expect(sel[2]).toBe('phone,display_name,created_at')
-  expect(sel[4]).toBe('created_at')
-  expect(sel[5]).toEqual({ ascending: false })
+  expect(calls.find((c) => c[0] === 'order')).toEqual(['order', 'created_at', { ascending: false }])
+})
+
+test('lists only phones with an approved LINE account, not first-time requests still waiting', async () => {
+  await listLineContacts()
+  const sel = calls.find((c) => c[0] === 'select' && c[1] === 'line_contacts')
+  expect(sel.slice(3)).toEqual(['not', 'line_user_id', 'is', null])
 })
 
 test('throws the Thai error on a query failure', async () => {
@@ -105,22 +110,38 @@ test('listPendingLineContactRequests selects the right columns, filters pending_
   rows = [
     {
       phone: '0812345678',
+      line_user_id: 'Uold',
       display_name: 'Somchai (old)',
       pending_display_name: 'Somchai (new)',
       pending_requested_at: '2026-09-10T00:00:00.000Z',
+    },
+    {
+      phone: '0899999999',
+      line_user_id: null,
+      display_name: null,
+      pending_display_name: 'Malee',
+      pending_requested_at: '2026-09-11T00:00:00.000Z',
     },
   ]
   const result = await listPendingLineContactRequests()
   expect(result).toEqual([
     {
       phone: '0812345678',
+      firstTime: false,
       oldDisplayName: 'Somchai (old)',
       pendingDisplayName: 'Somchai (new)',
       requestedAt: '2026-09-10T00:00:00.000Z',
     },
+    {
+      phone: '0899999999',
+      firstTime: true,
+      oldDisplayName: null,
+      pendingDisplayName: 'Malee',
+      requestedAt: '2026-09-11T00:00:00.000Z',
+    },
   ])
   const sel = calls.find((c) => c[0] === 'select' && c[1] === 'line_contacts' && c[3] === 'not')
-  expect(sel[2]).toBe('phone, display_name, pending_display_name, pending_requested_at')
+  expect(sel[2]).toBe('phone, line_user_id, display_name, pending_display_name, pending_requested_at')
   expect(sel.slice(4)).toEqual(['pending_line_user_id', 'is', null])
   const ord = calls.find((c) => c[0] === 'order')
   expect(ord).toEqual(['order', 'pending_requested_at', { ascending: true }])

@@ -7,7 +7,7 @@
 //
 // The response MUST NOT leak: the order `id`, `link_token`, any team/profile
 // data, refund_amount, or audit rows.
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
 import { cors } from '../_shared/cors.ts'
 import { customerKey } from '../_shared/customerKey.ts'
 import { foamBalance, sentEvents, type FoamEvent } from '../_shared/foamBalance.ts'

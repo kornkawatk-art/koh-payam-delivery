@@ -10,14 +10,19 @@
 //   - scope 'evidence': requires a valid session of an ACTIVE team member in
 //                       `Authorization: Bearer`, and an orderId that exists
 //   - scope 'claim'   : requires an order `link_token` whose order is `shipped`
-//                       and still inside the 48h claim window (from `shipped_at`)
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+//                       and still inside the 48h claim window (from `shipped_at`);
+//                       at most MAX_CLAIM_UPLOADS_PER_ORDER URLs per order, each
+//                       recorded in claim_upload_grants (migration 0046)
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
 import { cors } from '../_shared/cors.ts'
 import { presignPutUrl } from '../_shared/r2.ts'
 
 const JSON_HEADERS = { ...cors, 'Content-Type': 'application/json' }
 const CLAIM_WINDOW_MS = 48 * 60 * 60 * 1000
 const ALLOWED_CONTENT_TYPES = ['image/jpeg', 'image/png', 'image/webp']
+// Upload URLs one order's link can mint for claim photos (submit-claim takes up to 20 per claim and
+// the app compresses each to ~200 KB, so 40 leaves room for retries without inviting abuse).
+const MAX_CLAIM_UPLOADS_PER_ORDER = 40
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response('ok', { headers: cors })
@@ -44,6 +49,7 @@ Deno.serve(async (req) => {
     )
 
     let folder: string
+    let claimOrderId: string | null = null
     if (scope === 'evidence') {
       const jwt = req.headers.get('Authorization')?.replace(/^Bearer\s+/i, '').trim()
       const { data: u } = await admin.auth.getUser(jwt ?? '')
@@ -79,12 +85,30 @@ Deno.serve(async (req) => {
       ) {
         return new Response('claim window closed', { status: 403, headers: cors })
       }
-      folder = `claim/${token}`
+      // Each link holder gets a bounded number of upload URLs per order (the window is 48h, so
+      // counting every grant of the order is the same as counting the window's).
+      const { count, error: countErr } = await admin
+        .from('claim_upload_grants')
+        .select('r2_key', { count: 'exact', head: true })
+        .eq('order_id', o.id)
+      if (countErr) throw countErr
+      if ((count ?? 0) >= MAX_CLAIM_UPLOADS_PER_ORDER) {
+        return new Response('too many uploads', { status: 429, headers: cors })
+      }
+      // The folder is the order id, never the link token: a photo URL is public, and the token in it
+      // would let whoever sees the photo open the order and file claims.
+      folder = `claim/${o.id}`
+      claimOrderId = o.id
     } else {
       return new Response('bad scope', { status: 400, headers: cors })
     }
 
     const key = `${folder}/${crypto.randomUUID()}.jpg`
+    if (claimOrderId) {
+      // submit-claim accepts only keys recorded here; the nightly purge deletes unused ones from R2.
+      const { error: grantErr } = await admin.from('claim_upload_grants').insert({ r2_key: key, order_id: claimOrderId })
+      if (grantErr) throw grantErr
+    }
     const { uploadUrl, publicUrl } = await presignPutUrl(key, contentType)
     return new Response(JSON.stringify({ uploadUrl, key, publicUrl }), { headers: JSON_HEADERS })
   } catch (e) {

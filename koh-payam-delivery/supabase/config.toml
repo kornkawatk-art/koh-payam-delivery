@@ -416,6 +416,13 @@ verify_jwt = false
 [functions.cleanup]
 verify_jwt = false
 
+# Called by the hourly AO bot on the store PC (Makro Ranong Data/auto_update/),
+# which has no Supabase session — it authenticates on the
+# `x-auto-import-secret` header. Was deployed by hand with --no-verify-jwt;
+# written down here so a deploy from this config keeps the bot working.
+[functions.auto-import]
+verify_jwt = false
+
 # send-order-links is called by an *authenticated team session* (from
 # BoatSetup.tsx after saving the day's boat list), not a customer link — it
 # deliberately has NO [functions.send-order-links] entry here, unlike every

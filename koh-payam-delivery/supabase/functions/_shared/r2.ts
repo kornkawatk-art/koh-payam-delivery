@@ -43,6 +43,19 @@ export async function presignPutUrl(
   }
 }
 
+// What was actually uploaded under `key`: the presigned PUT cannot cap size or type (aws4fetch does
+// not sign content-type or content-length), so callers check after the upload. null = not there.
+export async function headR2Object(key: string): Promise<{ size: number; contentType: string } | null> {
+  const res = await r2Client().fetch(r2ObjectUrl(key), { method: 'HEAD' })
+  if (res.status === 404) return null
+  // anything else (403 = the R2 token cannot read) is a setup problem, not the customer's photo
+  if (!res.ok) throw new Error(`R2 HEAD ${res.status}`)
+  return {
+    size: Number(res.headers.get('content-length') ?? 0),
+    contentType: res.headers.get('content-type') ?? '',
+  }
+}
+
 // Server-to-server signed DELETE of one R2 object. aws4fetch signs the request
 // headers (SigV4) — no query signing needed for a direct call. Resolves to the
 // R2 Response; caller decides what a non-2xx/404 means.

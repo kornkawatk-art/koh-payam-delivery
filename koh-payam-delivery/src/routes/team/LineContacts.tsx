@@ -111,17 +111,24 @@ export default function LineContacts() {
                   </span>
                   <span>ขอเมื่อ {formatDateTimeTH(p.requestedAt)}</span>
                 </div>
-                <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
-                  <div className="rounded-lg border border-line px-3 py-2">
-                    <p className="text-xs text-ink-soft">บัญชีเดิม</p>
-                    <p className="truncate font-semibold">{p.oldDisplayName || '—'}</p>
-                  </div>
-                  <ArrowRight size={16} className="text-ink-faint" aria-hidden="true" />
+                {p.firstTime ? (
                   <div className="rounded-lg border border-ok/40 bg-ok-soft px-3 py-2">
-                    <p className="text-xs text-ok-ink">บัญชีใหม่</p>
+                    <p className="text-xs text-ok-ink">ลงทะเบียนครั้งแรก</p>
                     <p className="truncate font-semibold">{p.pendingDisplayName || '—'}</p>
                   </div>
-                </div>
+                ) : (
+                  <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2">
+                    <div className="rounded-lg border border-line px-3 py-2">
+                      <p className="text-xs text-ink-soft">บัญชีเดิม</p>
+                      <p className="truncate font-semibold">{p.oldDisplayName || '—'}</p>
+                    </div>
+                    <ArrowRight size={16} className="text-ink-faint" aria-hidden="true" />
+                    <div className="rounded-lg border border-ok/40 bg-ok-soft px-3 py-2">
+                      <p className="text-xs text-ok-ink">บัญชีใหม่</p>
+                      <p className="truncate font-semibold">{p.pendingDisplayName || '—'}</p>
+                    </div>
+                  </div>
+                )}
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"

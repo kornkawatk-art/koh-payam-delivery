@@ -19,6 +19,7 @@ const rows = [
 const pendingRows = [
   {
     phone: '0888888888',
+    firstTime: false,
     oldDisplayName: 'Somsri (old)',
     pendingDisplayName: 'Somsri (new)',
     requestedAt: '2026-09-12T03:00:00.000Z',
@@ -189,5 +190,16 @@ test('a pending request is a card comparing the old and the new LINE account', a
   expect(within(card).getByText('บัญชีเดิม')).toBeInTheDocument()
   expect(within(card).getByText('บัญชีใหม่')).toBeInTheDocument()
   expect(within(card).getByText('Somsri (old)')).toBeInTheDocument()
+  expect(within(card).getByRole('button', { name: 'อนุมัติ' })).toBeInTheDocument()
+})
+
+test('a first-time registration says so, with only the LINE account asking (no old account to compare)', async () => {
+  listPendingLineContactRequests.mockResolvedValue([
+    { phone: '0877777777', firstTime: true, oldDisplayName: null, pendingDisplayName: 'Kanya', requestedAt: '2026-09-12T03:00:00.000Z' },
+  ])
+  render(<LineContacts />)
+  const card = (await screen.findByText('Kanya')).closest('article') as HTMLElement
+  expect(within(card).getByText('ลงทะเบียนครั้งแรก')).toBeInTheDocument()
+  expect(within(card).queryByText('บัญชีเดิม')).not.toBeInTheDocument()
   expect(within(card).getByRole('button', { name: 'อนุมัติ' })).toBeInTheDocument()
 })

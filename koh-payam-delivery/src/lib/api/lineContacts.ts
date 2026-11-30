@@ -9,6 +9,8 @@ export type LineContactRow = {
 
 export type PendingLineContactRow = {
   phone: string
+  /** No LINE account on this phone yet: a new registration, not a change of account. */
+  firstTime: boolean
   oldDisplayName: string | null
   pendingDisplayName: string | null
   requestedAt: string
@@ -22,6 +24,8 @@ export async function listLineContacts(): Promise<LineContactRow[]> {
   const { data, error } = await supabase
     .from('line_contacts')
     .select('phone,display_name,created_at')
+    // a first-time registration has no LINE account until a manager approves it
+    .not('line_user_id', 'is', null)
     .order('created_at', { ascending: false })
   if (error) throw new Error('โหลดรายชื่อผู้ลงทะเบียน LINE ไม่สำเร็จ: ' + error.message)
   return (data ?? []).map((r: any) => ({
@@ -39,12 +43,13 @@ export async function listLineContacts(): Promise<LineContactRow[]> {
 export async function listPendingLineContactRequests(): Promise<PendingLineContactRow[]> {
   const { data, error } = await supabase
     .from('line_contacts')
-    .select('phone, display_name, pending_display_name, pending_requested_at')
+    .select('phone, line_user_id, display_name, pending_display_name, pending_requested_at')
     .not('pending_line_user_id', 'is', null)
     .order('pending_requested_at', { ascending: true })
   if (error) throw new Error('โหลดคำขอรออนุมัติไม่สำเร็จ: ' + error.message)
   return (data ?? []).map((r: any) => ({
     phone: r.phone,
+    firstTime: !r.line_user_id,
     oldDisplayName: r.display_name,
     pendingDisplayName: r.pending_display_name,
     requestedAt: r.pending_requested_at,

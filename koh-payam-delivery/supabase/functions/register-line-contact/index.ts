@@ -1,7 +1,9 @@
 // POST { idToken: string, phone: string } -> { ok: true, pending: boolean }
-// `pending: true` means the phone already mapped to a DIFFERENT LINE account
-// and the request was staged for manager review instead of written straight
-// through (feature/line-contact-approval); the old mapping is untouched.
+// `pending: true` means the request was staged for manager review: every
+// first-time registration, and a phone already mapped to a DIFFERENT LINE
+// account (feature/line-contact-approval; first-time since the 30 Nov 2026
+// security review). The old mapping, if any, is untouched until approval.
+// `pending: false` only when the phone is already this LINE account's.
 //
 // Called once by the customer from the LIFF registration page
 // (src/routes/customer/LineRegister.tsx), opened inside LINE's in-app
@@ -35,7 +37,7 @@
 //
 // config.toml sets verify_jwt = false: same customer-facing, no-session shape
 // as submit-claim and photo-upload-url's claim branch.
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
 import { cors } from '../_shared/cors.ts'
 import { normalizePhone } from '../_shared/phone.ts'
 
@@ -48,6 +50,8 @@ const LINE_VERIFY_URL = 'https://api.line.me/oauth2/v2.1/verify'
 const RECENT_DAYS = 30
 const SCAN_PAGE = 1000
 const SCAN_MAX_PAGES = 5
+// Phones one LINE account may have waiting for approval at the same time.
+const MAX_PENDING_PER_LINE_ACCOUNT = 3
 
 // Best-effort, in-memory, per-instance rate limit (~60 req/min/IP). NOT durable
 // and NOT shared across edge-function instances — a determined caller can still
@@ -199,51 +203,39 @@ Deno.serve(async (req) => {
       .eq('phone', normalizedPhone)
       .maybeSingle()
 
-    const isCrossAccountOverwrite = Boolean(existing) && existing!.line_user_id !== verified.sub
-
-    if (isCrossAccountOverwrite) {
-      // A different LINE account is trying to claim a phone that already maps
-      // to someone else's LINE account. Don't touch line_user_id/display_name
-      // — stage the request for manager review instead, so the old LINE
-      // account keeps receiving order links until a manager decides. The
-      // pending line_user_id is deliberately left out of the audit meta below:
-      // it hasn't been reviewed yet, so recording it here would defeat the
-      // point of requiring a manager to look at it live on the page.
-      const { error } = await admin
-        .from('line_contacts')
-        .update({
-          pending_line_user_id: verified.sub,
-          pending_display_name: verified.name ?? null,
-          pending_requested_at: new Date().toISOString(),
-        })
-        .eq('phone', normalizedPhone)
-      if (error) {
-        console.error('register-line-contact', error)
-        return new Response(JSON.stringify({ error: 'ลงทะเบียนไม่สำเร็จ' }), {
-          status: 500,
-          headers: JSON_HEADERS,
-        })
-      }
-
-      await admin.from('audit_logs').insert({
-        user_id: null,
-        action: 'line_contact_pending_created',
-        entity_type: 'line_contact',
-        entity_id: normalizedPhone,
-        meta: { oldLineUserId: existing!.line_user_id },
-      })
-
-      return new Response(JSON.stringify({ ok: true, pending: true }), { headers: JSON_HEADERS })
+    // Already this LINE account's phone: nothing to do.
+    if (existing?.line_user_id && existing.line_user_id === verified.sub) {
+      return new Response(JSON.stringify({ ok: true, pending: false }), { headers: JSON_HEADERS })
     }
 
-    const { error } = await admin.from('line_contacts').upsert(
-      {
-        phone: normalizedPhone,
-        line_user_id: verified.sub,
-        display_name: verified.name ?? null,
-      },
-      { onConflict: 'phone' },
-    )
+    // Every other case waits for a manager on the LINE contacts page: a first-time registration
+    // (anyone who knows a recent customer's phone could otherwise take that customer's order links
+    // straight away) and a different LINE account claiming a registered phone. The old mapping, if
+    // any, keeps receiving links until a manager decides.
+    //
+    // One LINE account may have only a few phones waiting at once, so a script cannot fill the
+    // approval queue with every recent customer's number.
+    const { count: waiting, error: waitErr } = await admin
+      .from('line_contacts')
+      .select('id', { count: 'exact', head: true })
+      .eq('pending_line_user_id', verified.sub)
+      .neq('phone', normalizedPhone)
+    if (waitErr) throw waitErr
+    if ((waiting ?? 0) >= MAX_PENDING_PER_LINE_ACCOUNT) {
+      return new Response(JSON.stringify({ error: 'มีคำขอรออนุมัติหลายเบอร์แล้ว กรุณารอทีมงานตรวจสอบ' }), {
+        status: 429,
+        headers: JSON_HEADERS,
+      })
+    }
+
+    const pending = {
+      pending_line_user_id: verified.sub,
+      pending_display_name: verified.name ?? null,
+      pending_requested_at: new Date().toISOString(),
+    }
+    const { error } = existing
+      ? await admin.from('line_contacts').update(pending).eq('phone', normalizedPhone)
+      : await admin.from('line_contacts').insert({ phone: normalizedPhone, line_user_id: null, ...pending })
     if (error) {
       console.error('register-line-contact', error)
       return new Response(JSON.stringify({ error: 'ลงทะเบียนไม่สำเร็จ' }), {
@@ -252,18 +244,16 @@ Deno.serve(async (req) => {
       })
     }
 
-    // line_contacts has no FK to anything and no UI anywhere, so the phone
-    // itself is the only stable id to reference. Same shape as submit-claim's
-    // audit row (user_id null: this is a customer action, not a team one).
+    // The pending line_user_id stays out of the audit meta: it hasn't been reviewed yet.
     await admin.from('audit_logs').insert({
       user_id: null,
-      action: 'line_contact_registered',
+      action: 'line_contact_pending_created',
       entity_type: 'line_contact',
       entity_id: normalizedPhone,
-      meta: { replacedExisting: Boolean(existing) },
+      meta: { firstTime: !existing?.line_user_id, oldLineUserId: existing?.line_user_id ?? null },
     })
 
-    return new Response(JSON.stringify({ ok: true, pending: false }), { headers: JSON_HEADERS })
+    return new Response(JSON.stringify({ ok: true, pending: true }), { headers: JSON_HEADERS })
   } catch (e) {
     // Log server-side only; never echo DB/env error text to the customer.
     console.error('register-line-contact', e)

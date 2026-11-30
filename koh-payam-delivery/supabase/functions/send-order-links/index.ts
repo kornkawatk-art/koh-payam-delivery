@@ -57,7 +57,7 @@
 //      load error, line_contacts lookup error) returns an error WITHOUT
 //      setting links_sent_at, so the day can be retried.
 //   7. Return { ok: true, sent, failed, skipped: false }.
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
 import { cors } from '../_shared/cors.ts'
 import { normalizePhone } from '../_shared/phone.ts'
 import { dedupOrdersByPhone } from './dedup.ts'
@@ -162,7 +162,7 @@ Deno.serve(async (req) => {
           new Set(day.map((o) => normalizePhone(o.customer_phone ?? '')).filter(Boolean)),
         )
         const { data: contacts, error: cErr } = phones.length
-          ? await admin.from('line_contacts').select('phone').in('phone', phones)
+          ? await admin.from('line_contacts').select('phone').in('phone', phones).not('line_user_id', 'is', null)
           : { data: [], error: null }
         if (!cErr)
           unreached = unreachedCustomers(
@@ -225,6 +225,8 @@ Deno.serve(async (req) => {
         .from('line_contacts')
         .select('phone,line_user_id')
         .in('phone', phones)
+        // a first-time registration waiting for a manager has no LINE account yet
+        .not('line_user_id', 'is', null)
       if (contactsErr) {
         // Can't look up who's registered, so nothing below could send. Treat
         // this exactly like the orders-load failure above: return an error and

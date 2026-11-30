@@ -7,6 +7,11 @@
 // Deployed with --no-verify-jwt: the bot has no Supabase session; the secret is checked here instead.
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.45.4'
 import { autoImport } from './bundle.js'
+import { safeEqual } from '../_shared/safeEqual.ts'
+import { readCapped } from '../_shared/readCapped.ts'
+
+// The two exports for two days are a few MB as JSON; anything far past that is not the bot.
+const MAX_BODY_BYTES = 50 * 1024 * 1024
 
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
@@ -16,13 +21,15 @@ const bangkokToday = () => new Date(Date.now() + 7 * 3_600_000).toISOString().sl
 
 Deno.serve(async (req) => {
   if (req.method !== 'POST') return json({ ok: false, error: 'method not allowed' }, 405)
-  const secret = Deno.env.get('AUTO_IMPORT_SECRET')
-  if (!secret || req.headers.get('x-auto-import-secret') !== secret) return json({ ok: false, error: 'unauthorized' }, 401)
+  if (!(await safeEqual(req.headers.get('x-auto-import-secret'), Deno.env.get('AUTO_IMPORT_SECRET'))))
+    return json({ ok: false, error: 'unauthorized' }, 401)
 
   let body: { orders?: Record<string, string>[]; details?: Record<string, string>[] }
   try {
     const stream = req.headers.get('content-encoding') === 'gzip' ? req.body!.pipeThrough(new DecompressionStream('gzip')) : req.body
-    body = await new Response(stream).json()
+    const text = await readCapped(stream, MAX_BODY_BYTES)
+    if (text === null) return json({ ok: false, error: 'ข้อมูลที่ส่งมาใหญ่เกินไป' }, 413)
+    body = JSON.parse(text)
   } catch {
     return json({ ok: false, error: 'อ่านข้อมูลที่ส่งมาไม่ได้' }, 400)
   }
