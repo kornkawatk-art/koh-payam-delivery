@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { supabase } from '../../lib/supabase'
+import { changePassword } from '../../lib/api/account'
 import { useAuth } from '../../lib/auth'
 import { AppLogo } from '../../components/AppLogo'
 
@@ -22,10 +22,10 @@ export default function ChangePassword() {
     if (busy || !ok) return
     setBusy(true)
     setErr('')
-    const { error } = await supabase.auth.updateUser({ password })
-    const { error: e2 } = error ? { error: null } : await supabase.rpc('makro_password_changed')
-    if (error || e2) {
-      setErr('เปลี่ยนรหัสผ่านไม่สำเร็จ ลองใหม่อีกครั้ง')
+    try {
+      await changePassword(password)
+    } catch (e) {
+      setErr((e as Error).message)
       setBusy(false)
       return
     }

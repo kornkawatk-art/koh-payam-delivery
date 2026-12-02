@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { supabase } from './supabase'
+import { watchTables, type Watch } from './api/realtime'
 import { getNavCounts, type NavCounts } from './api/navCounts'
 import { todayLocalISO } from './format'
 import type { Role } from './roles'
@@ -40,21 +40,13 @@ export function useNavCounts(role: Role, pathname: string): NavCounts {
   }, [])
 
   useEffect(() => {
-    let ch = supabase
-      .channel(`nav-counts-${today}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'orders', filter: `ship_date=eq.${today}` },
-        soon,
-      )
+    const watches: Watch[] = [{ table: 'orders', filter: `ship_date=eq.${today}` }]
     if (role === 'manager' || role === 'admin' || role === 'online')
-      ch = ch
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'claims' }, soon)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'line_contacts' }, soon)
-    ch.subscribe()
+      watches.push({ table: 'claims' }, { table: 'line_contacts' })
+    const stop = watchTables(`nav-counts-${today}`, watches, soon)
     return () => {
       clearTimeout(timer.current)
-      supabase.removeChannel(ch)
+      stop()
     }
   }, [role, today])
 

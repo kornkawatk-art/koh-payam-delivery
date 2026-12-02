@@ -101,3 +101,13 @@ export async function listEvidencePhotos(
   const base = import.meta.env.VITE_R2_PUBLIC_BASE_URL as string
   return (data ?? []).map((r: any) => ({ key: r.r2_key, url: `${base}/${r.r2_key}` }))
 }
+
+export type TeamPhoto = { url: string; stage: 'pack' | 'handoff' }
+
+/** Every team evidence photo of an order, both stages (older rows without a stage count as handoff) */
+export async function listTeamPhotos(orderId: string): Promise<TeamPhoto[]> {
+  const { data, error } = await supabase.from('evidence_photos').select('r2_key, stage').eq('order_id', orderId)
+  if (error) throw new Error('โหลดรูปหลักฐานไม่สำเร็จ: ' + error.message)
+  const base = import.meta.env.VITE_R2_PUBLIC_BASE_URL as string
+  return (data ?? []).map((p: any) => ({ url: `${base}/${p.r2_key}`, stage: p.stage ?? 'handoff' }))
+}

@@ -6,7 +6,7 @@ import {
   sendOrderLinks,
   type UnreachedCustomer,
 } from '../../lib/api/shipDays'
-import { supabase } from '../../lib/supabase'
+import { watchTables } from '../../lib/api/realtime'
 import { BoxLabel } from '../../components/ui/BoxLabel'
 import {
   House,
@@ -136,17 +136,7 @@ export default function DailyDashboard() {
 
   useEffect(() => {
     load()
-    const ch = supabase
-      .channel('orders-' + date)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'orders', filter: `ship_date=eq.${date}` },
-        load,
-      )
-      .subscribe()
-    return () => {
-      supabase.removeChannel(ch)
-    }
+    return watchTables('orders-' + date, [{ table: 'orders', filter: `ship_date=eq.${date}` }], load)
   }, [date, load])
 
   // The tiles track the boat run only; store pickups never reach the pier,

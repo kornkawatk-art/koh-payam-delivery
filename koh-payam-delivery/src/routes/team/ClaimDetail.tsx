@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import { getClaim, resolveClaim } from '../../lib/api/claims'
-import { supabase } from '../../lib/supabase'
+import { listTeamPhotos } from '../../lib/api/photos'
 import { PageSkeleton } from '../../components/ui/Skeleton'
 import { PageHeader } from '../../components/ui/PageHeader'
 import { PhotoGallery } from '../../components/ui/PhotoGallery'
@@ -58,18 +58,8 @@ export default function ClaimDetail() {
     let active = true
     ;(async () => {
       try {
-        const { data, error } = await supabase
-          .from('evidence_photos')
-          .select('r2_key, stage')
-          .eq('order_id', orderId)
-        if (error) throw error
-        if (active)
-          setEvi(
-            (data ?? []).map((p: any) => ({
-              url: `${R2}/${p.r2_key}`,
-              stage: p.stage ?? 'handoff',
-            })),
-          )
+        const photos = await listTeamPhotos(orderId)
+        if (active) setEvi(photos)
       } catch (e) {
         console.warn('โหลดรูปหลักฐานของทีมไม่สำเร็จ', e)
       }
